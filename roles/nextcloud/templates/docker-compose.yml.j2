@@ -1,0 +1,85 @@
+# Géré par Ansible - ne pas éditer à la main
+name: nas
+
+services:
+  db:
+    image: {{ postgres_image }}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: {{ nextcloud_db_name }}
+      POSTGRES_USER: {{ nextcloud_db_user }}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - {{ storage_data_mount }}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ nextcloud_db_user }} -d {{ nextcloud_db_name }}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: {{ redis_image }}
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\""]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  app:
+    image: {{ nextcloud_image }}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "{{ nextcloud_bind_ip }}:{{ nextcloud_port }}:80"
+    volumes:
+      - {{ storage_data_mount }}/nextcloud/html:/var/www/html
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_DB: {{ nextcloud_db_name }}
+      POSTGRES_USER: {{ nextcloud_db_user }}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      REDIS_HOST: redis
+      REDIS_HOST_PASSWORD: ${REDIS_PASSWORD}
+      NEXTCLOUD_ADMIN_USER: {{ nextcloud_admin_user }}
+      NEXTCLOUD_ADMIN_PASSWORD: ${NC_ADMIN_PASSWORD}
+      NEXTCLOUD_TRUSTED_DOMAINS: "{{ trusted_domains | join(' ') }}"
+
+  cron:
+    image: {{ nextcloud_image }}
+    restart: unless-stopped
+    entrypoint: /cron.sh
+    depends_on:
+      - app
+    volumes:
+      - {{ storage_data_mount }}/nextcloud/html:/var/www/html
+
+  # --- Sauvegarde : lancé à la demande (profil "backup"), jamais en permanence ---
+  restic:
+    profiles: ["backup"]
+    image: {{ restic_image }}
+    environment:
+      RESTIC_REPOSITORY: /repo
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+    volumes:
+      - {{ storage_data_mount }}:/data:ro
+      - {{ storage_backup_mount }}/restic-repo:/repo
+      - /etc/nas/restic-password:/run/secrets/restic_password:ro
+
+  restic-restore:
+    profiles: ["backup"]
+    image: {{ restic_image }}
+    environment:
+      RESTIC_REPOSITORY: /repo
+      RESTIC_PASSWORD_FILE: /run/secrets/restic_password
+    volumes:
+      - {{ storage_data_mount }}:/data
+      - {{ storage_backup_mount }}/restic-repo:/repo:ro
+      - /etc/nas/restic-password:/run/secrets/restic_password:ro

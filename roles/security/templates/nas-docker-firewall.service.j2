@@ -1,0 +1,12 @@
+[Unit]
+Description=Filtrage du port Nextcloud publie par Docker (DOCKER-USER)
+After=docker.service network-online.target
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ security_fw_script }}
+
+[Install]
+WantedBy=multi-user.target docker.service

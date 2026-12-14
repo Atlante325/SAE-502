@@ -1,0 +1,39 @@
+#!/bin/bash
+# Géré par Ansible. Sauvegarde COHÉRENTE de Nextcloud :
+#   fichiers (data) + configuration (config.php, etc.) + dump PostgreSQL,
+#   tous pris pendant le mode maintenance.
+set -euo pipefail
+cd {{ nas_project_dir }}
+
+DATA="{{ storage_data_mount }}"
+STAGING="$DATA/backup-staging"
+OCC="docker compose exec -T -u www-data app php occ"
+
+# Contrôle des montages : on refuse de sauvegarder (ou d'écrire) sans les bons disques
+for m in "{{ storage_data_mount }}" "{{ storage_backup_mount }}"; do
+  findmnt -rn -M "$m" >/dev/null || { echo "Montage absent : $m" >&2; exit 1; }
+done
+
+# On sort toujours du mode maintenance, même en cas d'erreur
+trap '$OCC maintenance:mode --off || true' EXIT
+$OCC maintenance:mode --on
+
+# 1. Dump PostgreSQL (cohérent avec les fichiers : même fenêtre de maintenance)
+docker compose exec -T db pg_dump -U {{ nextcloud_db_user }} --clean --if-exists {{ nextcloud_db_name }} \
+  > "$STAGING/nextcloud.sql.tmp"
+mv "$STAGING/nextcloud.sql.tmp" "$STAGING/nextcloud.sql"
+
+# 2. Fichiers + configuration (uniquement les dossiers qui existent)
+PATHS=()
+for d in data config custom_apps themes; do
+  [ -d "$DATA/nextcloud/html/$d" ] && PATHS+=("/data/nextcloud/html/$d")
+done
+PATHS+=("/data/backup-staging/nextcloud.sql")
+
+docker compose --profile backup run --rm -T restic backup --host nas --tag nextcloud "${PATHS[@]}"
+
+# 3. Rétention
+docker compose --profile backup run --rm -T restic forget --host nas --tag nextcloud \
+  --keep-daily {{ retention_daily }} --keep-weekly {{ retention_weekly }} --prune
+
+echo "Sauvegarde terminée : $(date -Is)"

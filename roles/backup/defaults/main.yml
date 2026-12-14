@@ -1,0 +1,5 @@
+---
+nas_project_dir: /opt/nas
+backup_script: /usr/local/sbin/nas-backup.sh
+restore_script: /usr/local/sbin/nas-restore.sh
+verify_script: /usr/local/sbin/nas-verify-download.sh

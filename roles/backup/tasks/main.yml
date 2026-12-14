@@ -1,0 +1,66 @@
+---
+- name: Contrôle des montages avant sauvegarde
+  ansible.builtin.include_role:
+    name: storage
+    tasks_from: check_mounts
+
+# Le mot de passe du dépôt Restic vient du vault. Sans lui, le dépôt est
+# illisible : il doit donc être conservé HORS de la VM (voir README).
+- name: Dossier /etc/nas
+  ansible.builtin.file:
+    path: /etc/nas
+    state: directory
+    mode: "0700"
+
+- name: Mot de passe du dépôt Restic
+  ansible.builtin.copy:
+    dest: /etc/nas/restic-password
+    content: "{{ vault_restic_password }}"
+    mode: "0600"
+  no_log: true
+
+- name: Scripts de sauvegarde, restauration et vérification
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0750"
+  loop:
+    - { src: nas-backup.sh.j2,          dest: "{{ backup_script }}" }
+    - { src: nas-restore.sh.j2,         dest: "{{ restore_script }}" }
+    - { src: nas-verify-download.sh.j2, dest: "{{ verify_script }}" }
+
+- name: Le dépôt Restic existe-t-il déjà ?
+  ansible.builtin.command: docker compose --profile backup run --rm -T restic cat config
+  args:
+    chdir: "{{ nas_project_dir }}"
+  register: restic_repo_check
+  failed_when: false
+  changed_when: false
+
+- name: Initialisation du dépôt Restic (première fois seulement)
+  ansible.builtin.command: docker compose --profile backup run --rm -T restic init
+  args:
+    chdir: "{{ nas_project_dir }}"
+  when: restic_repo_check.rc != 0
+  changed_when: true
+
+- name: Service systemd de sauvegarde
+  ansible.builtin.template:
+    src: nas-backup.service.j2
+    dest: /etc/systemd/system/nas-backup.service
+    mode: "0644"
+  notify: Recharger systemd (sauvegarde)
+
+- name: Minuteur systemd de sauvegarde
+  ansible.builtin.template:
+    src: nas-backup.timer.j2
+    dest: /etc/systemd/system/nas-backup.timer
+    mode: "0644"
+  notify: Recharger systemd (sauvegarde)
+
+- name: Minuteur activé
+  ansible.builtin.systemd:
+    name: nas-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: true

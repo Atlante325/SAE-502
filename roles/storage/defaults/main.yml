@@ -1,0 +1,5 @@
+---
+storage_fstype: ext4
+storage_data_label: NAS-DATA
+storage_backup_label: NAS-BACKUP
+storage_mount_opts: defaults,noatime

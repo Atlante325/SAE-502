@@ -1,0 +1,95 @@
+---
+# Variable de boucle : disk_item {name, disk, label, mount}
+- name: "[{{ disk_item.name }}] Chemin réel du disque"
+  ansible.builtin.command: readlink -f {{ disk_item.disk }}
+  register: _real
+  changed_when: false
+
+- name: "[{{ disk_item.name }}] Le chemin est bien un disque (périphérique bloc)"
+  ansible.builtin.stat:
+    path: "{{ _real.stdout }}"
+  register: _stat
+
+- name: "[{{ disk_item.name }}] Refus si ce n'est pas un disque ou si c'est le disque système"
+  ansible.builtin.assert:
+    that:
+      - _stat.stat.exists
+      - _stat.stat.isblk
+      - _real.stdout not in storage_system_disks.stdout_lines
+    fail_msg: >-
+      {{ disk_item.disk }} ({{ _real.stdout }}) est introuvable, n'est pas un disque,
+      ou est le DISQUE SYSTÈME ({{ storage_system_disks.stdout_lines }}). Arrêt sans rien modifier.
+
+- name: "[{{ disk_item.name }}] Signatures existantes (système de fichiers, table de partitions)"
+  ansible.builtin.command: blkid -o export {{ _real.stdout }}
+  register: _blkid
+  changed_when: false
+  failed_when: _blkid.rc not in [0, 2]
+
+- name: "[{{ disk_item.name }}] Analyse"
+  ansible.builtin.set_fact:
+    _has_fs: "{{ _blkid.stdout_lines | select('match', '^TYPE=') | list | length > 0 }}"
+    _has_pt: "{{ _blkid.stdout_lines | select('match', '^PTTYPE=') | list | length > 0 }}"
+    _label: "{{ (_blkid.stdout_lines | select('match', '^LABEL=') | list | first | default('LABEL=')) | regex_replace('^LABEL=', '') }}"
+
+- name: "[{{ disk_item.name }}] Refus de toucher à un disque déjà utilisé par autre chose"
+  ansible.builtin.assert:
+    that:
+      - not _has_pt
+      - (not _has_fs) or (_label == disk_item.label)
+    fail_msg: >-
+      {{ _real.stdout }} contient déjà une table de partitions ou un système de fichiers
+      qui n'est pas « {{ disk_item.label }} ». Aucun formatage n'est effectué.
+      Vérifier le disque ou le nettoyer manuellement (wipefs) si c'est bien un disque vierge de labo.
+
+- name: "[{{ disk_item.name }}] Formatage UNIQUEMENT si le disque est vierge"
+  community.general.filesystem:
+    fstype: "{{ storage_fstype }}"
+    dev: "{{ _real.stdout }}"
+    opts: "-L {{ disk_item.label }}"
+  when: not _has_fs
+
+- name: "[{{ disk_item.name }}] UUID du système de fichiers"
+  ansible.builtin.command: blkid -s UUID -o value {{ _real.stdout }}
+  register: _uuid
+  changed_when: false
+
+- name: "[{{ disk_item.name }}] Point de montage déjà monté ?"
+  ansible.builtin.command: findmnt -rn -M {{ disk_item.mount }}
+  register: _mounted
+  changed_when: false
+  failed_when: false
+
+# Le dossier parent est créé SANS attribut : l'attribut "i" ne doit toucher que le point
+# de montage (sinon Ansible le pose aussi sur /srv/nas et plus rien ne peut y être créé).
+- name: "[{{ disk_item.name }}] Dossier parent du point de montage"
+  ansible.builtin.file:
+    path: "{{ disk_item.mount | dirname }}"
+    state: directory
+    mode: "0755"
+  when: _mounted.rc != 0
+
+# Dossier vide et non modifiable tant que rien n'est monté : si le montage échoue
+# au démarrage, rien ne peut être écrit par erreur sur le disque système.
+- name: "[{{ disk_item.name }}] Point de montage (protégé contre l'écriture tant que non monté)"
+  ansible.builtin.file:
+    path: "{{ disk_item.mount }}"
+    state: directory
+    mode: "0755"
+    attributes: i
+  when: _mounted.rc != 0
+
+- name: "[{{ disk_item.name }}] Montage par UUID (persistant dans /etc/fstab, sans nofail)"
+  ansible.posix.mount:
+    path: "{{ disk_item.mount }}"
+    src: "UUID={{ _uuid.stdout }}"
+    fstype: "{{ storage_fstype }}"
+    opts: "{{ storage_mount_opts }}"
+    state: mounted
+
+- name: "[{{ disk_item.name }}] Fichier témoin"
+  ansible.builtin.copy:
+    dest: "{{ disk_item.mount }}/.nas-disk"
+    content: "{{ disk_item.label }}\n"
+    mode: "0644"
+    force: false

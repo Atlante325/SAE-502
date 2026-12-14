@@ -1,0 +1,8 @@
+---
+# Copier vers group_vars/nas/vault.yml puis chiffrer :
+#   ansible-vault encrypt group_vars/nas/vault.yml
+# Comptes et données de TEST uniquement.
+vault_nextcloud_admin_password: "changeme-admin"
+vault_db_password: "changeme-db"
+vault_redis_password: "changeme-redis"
+vault_restic_password: "changeme-restic"

@@ -1,0 +1,22 @@
+---
+# Utilisable depuis les autres rôles :
+#   include_role: { name: storage, tasks_from: check_mounts }
+# À appeler AVANT de démarrer les conteneurs.
+- name: Les disques sont-ils montés ?
+  ansible.builtin.command: findmnt -rn -M {{ item }}
+  loop: ["{{ storage_data_mount }}", "{{ storage_backup_mount }}"]
+  changed_when: false
+  register: _chk_mounts
+
+- name: Lecture des fichiers témoins
+  ansible.builtin.command: cat {{ item }}/.nas-disk
+  loop: ["{{ storage_data_mount }}", "{{ storage_backup_mount }}"]
+  changed_when: false
+  register: _chk_sentinel
+
+- name: Les montages correspondent aux bons disques
+  ansible.builtin.assert:
+    that:
+      - _chk_sentinel.results[0].stdout == storage_data_label
+      - _chk_sentinel.results[1].stdout == storage_backup_label
+    fail_msg: "Montage manquant ou incorrect : les services ne seront PAS démarrés."

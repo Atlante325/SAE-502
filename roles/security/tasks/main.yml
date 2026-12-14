@@ -1,0 +1,64 @@
+---
+- name: Adresse du poste de démonstration valide
+  ansible.builtin.assert:
+    that:
+      - nextcloud_allowed_cidrs | select('match', '^[0-9]{1,3}([.][0-9]{1,3}){3}/[0-9]{1,2}$') | list | length == nextcloud_allowed_cidrs | length
+    fail_msg: >-
+      Adresse du poste autorisé introuvable ou invalide ({{ nextcloud_allowed_cidrs }}).
+      Se connecter en SSH depuis le poste de démonstration, ou ajouter -e demo_client_ip=192.168.x.x
+
+- name: Pare-feu UFW - politique par défaut
+  community.general.ufw:
+    default: deny
+    direction: incoming
+
+- name: Pare-feu UFW - SSH
+  community.general.ufw:
+    rule: allow
+    port: "{{ ssh_port }}"
+    proto: tcp
+
+- name: Pare-feu UFW - port Nextcloud depuis les sources autorisées
+  community.general.ufw:
+    rule: allow
+    port: "{{ nextcloud_port }}"
+    proto: tcp
+    src: "{{ item }}"
+  loop: "{{ nextcloud_allowed_cidrs }}"
+
+- name: Pare-feu UFW activé
+  community.general.ufw:
+    state: enabled
+
+# ATTENTION : UFW ne filtre PAS les ports publiés par Docker (Docker écrit ses règles
+# NAT/FORWARD avant UFW). Le filtrage réel passe par la chaîne DOCKER-USER.
+- name: Script de filtrage de la chaîne DOCKER-USER
+  ansible.builtin.template:
+    src: nas-docker-firewall.sh.j2
+    dest: "{{ security_fw_script }}"
+    mode: "0750"
+  notify: Réappliquer le filtrage Docker
+
+- name: Service systemd de filtrage Docker
+  ansible.builtin.template:
+    src: nas-docker-firewall.service.j2
+    dest: /etc/systemd/system/nas-docker-firewall.service
+    mode: "0644"
+  notify: Réappliquer le filtrage Docker
+
+- name: Service de filtrage Docker activé
+  ansible.builtin.systemd:
+    name: nas-docker-firewall.service
+    enabled: true
+    daemon_reload: true
+
+- name: Durcissement SSH (clé uniquement) - uniquement si demandé
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-nas-hardening.conf
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+    mode: "0644"
+  notify: Recharger SSH
+  when: ssh_disable_password_auth | bool

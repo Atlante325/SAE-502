@@ -1,0 +1,37 @@
+#!/bin/bash
+# Géré par Ansible. Restauration complète de Nextcloud depuis Restic.
+# Usage : nas-restore.sh [ID_SNAPSHOT|latest]
+set -euo pipefail
+cd {{ nas_project_dir }}
+SNAP="${1:-latest}"
+DATA="{{ storage_data_mount }}"
+OCC="docker compose exec -T -u www-data app php occ"
+
+for m in "{{ storage_data_mount }}" "{{ storage_backup_mount }}"; do
+  findmnt -rn -M "$m" >/dev/null || { echo "Montage absent : $m" >&2; exit 1; }
+done
+
+read -rp "Restaurer le snapshot '$SNAP' ? Les données Nextcloud actuelles seront remplacées. [oui/NON] " ans
+[ "$ans" = "oui" ] || { echo "Annulé."; exit 1; }
+
+docker compose stop app cron
+docker compose up -d db redis
+
+# 1. Fichiers et configuration (chemins absolus /data/... enregistrés dans le snapshot)
+# Le dépôt est monté en lecture seule dans ce conteneur (une restauration ne doit pas pouvoir
+# modifier les sauvegardes) : --no-lock évite d'écrire un verrou dans le dépôt.
+docker compose --profile backup run --rm -T restic-restore --no-lock restore "$SNAP" --host nas --tag nextcloud --target /
+
+# 2. Base de données depuis le dump du même snapshot
+docker compose exec -T db pg_isready -U {{ nextcloud_db_user }} -d {{ nextcloud_db_name }}
+docker compose exec -T db psql -U {{ nextcloud_db_user }} -d {{ nextcloud_db_name }} \
+  -v ON_ERROR_STOP=1 --single-transaction < "$DATA/backup-staging/nextcloud.sql"
+
+# 3. Redémarrage de l'application
+docker compose up -d app cron
+until $OCC status 2>/dev/null | grep -q 'installed: true'; do sleep 5; done
+$OCC maintenance:mode --off || true
+$OCC maintenance:data-fingerprint
+
+echo "Restauration terminée. VÉRIFIER dans l'application web (fichier visible ET téléchargeable)."
+echo "Contrôle de contenu : nas-verify-download.sh UTILISATEUR MOT_DE_PASSE /chemin/fichier.txt SHA256_ATTENDU"

@@ -1,0 +1,72 @@
+---
+- name: Dossier des clés APT
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Clé GPG Docker
+  ansible.builtin.get_url:
+    url: https://download.docker.com/linux/ubuntu/gpg
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+# Le dépôt Docker peut ne pas encore publier la suite de la dernière Ubuntu.
+- name: Test de la suite du dépôt Docker pour cette distribution
+  ansible.builtin.uri:
+    url: "https://download.docker.com/linux/ubuntu/dists/{{ ansible_distribution_release }}/Release"
+    method: HEAD
+    status_code: [200, 404]
+  register: docker_suite_check
+  changed_when: false
+
+- name: Choix de la suite (repli sur noble si absente)
+  ansible.builtin.set_fact:
+    docker_apt_suite: "{{ ansible_distribution_release if docker_suite_check.status == 200 else 'noble' }}"
+
+- name: Dépôt APT Docker
+  ansible.builtin.deb822_repository:
+    name: docker
+    types: [deb]
+    uris: https://download.docker.com/linux/ubuntu
+    suites: ["{{ docker_apt_suite }}"]
+    components: [stable]
+    architectures: ["{{ 'amd64' if ansible_architecture == 'x86_64' else 'arm64' }}"]
+    signed_by: /etc/apt/keyrings/docker.asc
+    state: present
+    enabled: true
+
+- name: Installation de Docker Engine et du plugin Compose
+  ansible.builtin.apt:
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
+    state: present
+    update_cache: true
+
+- name: Rotation des logs
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "{{ docker_log_max_size }}", "max-file": "{{ docker_log_max_file }}" }
+      }
+    mode: "0644"
+  notify: Redémarrer Docker
+
+- name: Docker actif au démarrage
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Utilisateurs dans le groupe docker
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_users }}"

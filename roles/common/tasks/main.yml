@@ -1,0 +1,29 @@
+---
+- name: Mise à jour du cache APT
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Installation des paquets de base
+  ansible.builtin.apt:
+    name: "{{ base_packages }}"
+    state: present
+
+- name: Hostname
+  ansible.builtin.hostname:
+    name: "{{ nas_hostname }}"
+
+- name: Fuseau horaire
+  community.general.timezone:
+    name: "{{ nas_timezone }}"
+
+- name: Service NTP (chrony) actif
+  ansible.builtin.service:
+    name: chrony
+    state: started
+    enabled: true
+
+- name: Mises à jour de sécurité automatiques
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present

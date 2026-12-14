@@ -1,0 +1,11 @@
+---
+- name: Recharger SSH
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded
+
+- name: Réappliquer le filtrage Docker
+  ansible.builtin.systemd:
+    name: nas-docker-firewall.service
+    state: restarted
+    daemon_reload: true

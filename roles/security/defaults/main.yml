@@ -1,0 +1,2 @@
+---
+security_fw_script: /usr/local/sbin/nas-docker-firewall.sh

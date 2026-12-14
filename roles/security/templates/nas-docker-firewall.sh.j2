@@ -1,0 +1,14 @@
+#!/bin/bash
+# Géré par Ansible. Limite l'accès au port Nextcloud publié par Docker.
+# Les paquets arrivent dans DOCKER-USER après la traduction d'adresse (DNAT) :
+# on identifie donc la connexion par son port de destination d'origine (conntrack).
+set -euo pipefail
+PORT={{ nextcloud_port }}
+
+iptables -N DOCKER-USER 2>/dev/null || true
+iptables -F DOCKER-USER
+{% for cidr in nextcloud_allowed_cidrs %}
+iptables -A DOCKER-USER -p tcp -m conntrack --ctorigdstport "$PORT" --ctdir ORIGINAL -s {{ cidr }} -j RETURN
+{% endfor %}
+iptables -A DOCKER-USER -p tcp -m conntrack --ctorigdstport "$PORT" --ctdir ORIGINAL -j DROP
+iptables -A DOCKER-USER -j RETURN

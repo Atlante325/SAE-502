@@ -1,0 +1,70 @@
+---
+# Protections du rôle storage (voir README) :
+#  1. disques identifiés explicitement (chemin /dev/disk/by-id), jamais déduits ;
+#  2. refus si un disque est le disque système (/ y compris LVM) ou si les deux sont identiques ;
+#  3. refus de formater un disque qui contient déjà un système de fichiers ou une table de partitions ;
+#  4. formatage uniquement si le disque est vierge -> 2e exécution sans effet ;
+#  5. montage par UUID, sans "nofail", + Docker conditionné aux montages (RequiresMountsFor) ;
+#  6. fichier témoin dans chaque disque pour contrôler le montage avant de lancer les services.
+
+- name: Variables disques obligatoires
+  ansible.builtin.assert:
+    that:
+      - storage_data_disk | length > 0
+      - storage_backup_disk | length > 0
+      - storage_data_disk != storage_backup_disk
+    fail_msg: >-
+      Renseigner storage_data_disk et storage_backup_disk (deux disques DIFFÉRENTS)
+      dans group_vars/nas/main.yml avec des chemins /dev/disk/by-id/...
+
+- name: Disque(s) physique(s) portant la racine /
+  ansible.builtin.shell: |
+    set -o pipefail
+    src=$(findmnt -no SOURCE /)
+    lsblk -rsn -o NAME,TYPE "$src" | awk '$2=="disk"{print "/dev/"$1}'
+  args:
+    executable: /bin/bash
+  register: storage_system_disks
+  changed_when: false
+
+- name: Traitement de chaque disque
+  ansible.builtin.include_tasks: disk.yml
+  loop:
+    - { name: data,   disk: "{{ storage_data_disk }}",   label: "{{ storage_data_label }}",   mount: "{{ storage_data_mount }}" }
+    - { name: backup, disk: "{{ storage_backup_disk }}", label: "{{ storage_backup_label }}", mount: "{{ storage_backup_mount }}" }
+  loop_control:
+    loop_var: disk_item
+
+- name: Arborescence des données
+  ansible.builtin.file:
+    path: "{{ storage_data_mount }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [nextcloud, postgres, backup-staging]
+
+- name: Arborescence de sauvegarde
+  ansible.builtin.file:
+    path: "{{ storage_backup_mount }}/restic-repo"
+    state: directory
+    mode: "0700"
+
+- name: Dossier des surcharges systemd de Docker
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    mode: "0755"
+
+- name: Docker ne démarre pas sans les disques montés
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/10-nas-mounts.conf
+    content: |
+      [Unit]
+      RequiresMountsFor={{ storage_data_mount }} {{ storage_backup_mount }}
+    mode: "0644"
+  notify: Recharger systemd
+
+- name: Appliquer les handlers maintenant
+  ansible.builtin.meta: flush_handlers
+
+- name: Contrôle final des montages
+  ansible.builtin.include_tasks: check_mounts.yml

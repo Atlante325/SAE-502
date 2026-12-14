@@ -1,0 +1,9 @@
+[Unit]
+Description=Sauvegarde Nextcloud (fichiers, configuration, dump PostgreSQL)
+After=docker.service
+Requires=docker.service
+RequiresMountsFor={{ storage_data_mount }} {{ storage_backup_mount }}
+
+[Service]
+Type=oneshot
+ExecStart={{ backup_script }}

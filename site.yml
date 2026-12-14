@@ -1,0 +1,17 @@
+---
+- name: Déploiement du NAS (Nextcloud + sauvegarde)
+  hosts: nas
+  become: true
+  roles:
+    - { role: common,    tags: [common] }
+    - { role: security,  tags: [security] }
+    - { role: docker,    tags: [docker] }
+    - { role: storage,   tags: [storage] }
+    - { role: nextcloud, tags: [nextcloud] }
+    - { role: backup,    tags: [backup] }
+  post_tasks:
+    - name: Vérification du filtrage du port publié par Docker
+      ansible.builtin.include_role:
+        name: security
+        tasks_from: verify
+      tags: [security, verify]

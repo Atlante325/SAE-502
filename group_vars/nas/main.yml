@@ -1,0 +1,47 @@
+---
+# ---------- Général ----------
+nas_hostname: nas01
+nas_timezone: Europe/Paris
+admin_user: "{{ ansible_env.SUDO_USER | default('ubuntu') }}"
+base_packages: [curl, vim, git, ca-certificates, gnupg, ufw, chrony, rsync, jq]
+
+# ---------- Disques (À RENSEIGNER avant le premier lancement) ----------
+# Utiliser des chemins stables : ls -l /dev/disk/by-id/
+storage_data_disk: ""      # ex. /dev/disk/by-id/ata-VBOX_HARDDISK_VBxxxxxxxx-xxxxxxxx
+storage_backup_disk: ""
+storage_data_mount: /srv/nas/data
+storage_backup_mount: /srv/nas/backup
+
+# ---------- Versions des images (épinglées) ----------
+nextcloud_image: "nextcloud:35.0.2-apache"
+postgres_image: "postgres:16-alpine"
+redis_image: "redis:7.4-alpine"
+restic_image: "restic/restic:0.18.1"
+
+# ---------- Nextcloud ----------
+nextcloud_port: 8080
+nextcloud_bind_ip: "0.0.0.0"
+nextcloud_admin_user: admin
+nextcloud_db_name: nextcloud
+nextcloud_db_user: nextcloud
+# IP de la VM et/ou nom d'accès
+# IP du NAS : détectée automatiquement. Forcer avec : -e nas_ip=192.168.x.x
+nas_ip: "{{ ansible_default_ipv4.address | default('') }}"
+# IP du poste de démonstration autorisé : celle de la session SSH en cours.
+# Forcer avec : -e demo_client_ip=192.168.x.x
+demo_client_ip: "{{ (lookup('env', 'SSH_CLIENT') | default('', true)).split(' ')[0] }}"
+trusted_domains: ["localhost", "{{ nas_ip }}"]
+
+# ---------- Accès HTTP (limité au poste de démonstration / réseau de labo) ----------
+# Seules ces sources peuvent joindre le port Nextcloud publié par Docker.
+nextcloud_allowed_cidrs: ["{{ demo_client_ip }}/32"]
+
+# ---------- Sauvegarde ----------
+backup_schedule: "*-*-* 02:00:00"
+retention_daily: 7
+retention_weekly: 4
+
+# ---------- Sécurité ----------
+ssh_port: 22
+# Passer à true UNIQUEMENT après avoir vérifié que la connexion par clé fonctionne.
+ssh_disable_password_auth: false

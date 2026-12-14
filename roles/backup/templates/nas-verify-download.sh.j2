@@ -1,0 +1,16 @@
+#!/bin/bash
+# Géré par Ansible. Vérifie qu'un fichier est bien VISIBLE et TÉLÉCHARGEABLE
+# via Nextcloud (WebDAV), avec le contenu attendu (empreinte SHA-256).
+# Usage : nas-verify-download.sh UTILISATEUR MOT_DE_PASSE CHEMIN_DANS_NEXTCLOUD SHA256_ATTENDU
+set -euo pipefail
+U="$1"; P="$2"; F="$3"; EXPECTED="$4"
+BASE="http://localhost:{{ nextcloud_port }}/remote.php/dav/files/$U"
+
+echo "1) Le fichier est listé par Nextcloud :"
+curl -fsS -u "$U:$P" -X PROPFIND -H "Depth: 1" "$BASE/$(dirname "${F#/}")/" | grep -q "$(basename "$F")" \
+  && echo "   OK (visible)" || { echo "   ÉCHEC : fichier non visible" >&2; exit 1; }
+
+echo "2) Téléchargement et contrôle du contenu :"
+ACTUAL=$(curl -fsS -u "$U:$P" "$BASE/${F#/}" | sha256sum | cut -d' ' -f1)
+if [ "$ACTUAL" = "$EXPECTED" ]; then echo "   OK (empreinte identique : $ACTUAL)"; else
+  echo "   ÉCHEC : empreinte $ACTUAL différente de $EXPECTED" >&2; exit 1; fi

@@ -1,0 +1,20 @@
+---
+# Vérifie que les règles de filtrage sont réellement chargées dans DOCKER-USER.
+- name: Règle DROP présente dans DOCKER-USER
+  ansible.builtin.command: >-
+    iptables -C DOCKER-USER -p tcp -m conntrack --ctorigdstport {{ nextcloud_port }}
+    --ctdir ORIGINAL -j DROP
+  changed_when: false
+
+- name: Règles ACCEPT des sources autorisées présentes
+  ansible.builtin.command: >-
+    iptables -C DOCKER-USER -p tcp -m conntrack --ctorigdstport {{ nextcloud_port }}
+    --ctdir ORIGINAL -s {{ item }} -j RETURN
+  loop: "{{ nextcloud_allowed_cidrs }}"
+  changed_when: false
+
+- name: Rappel du test réel depuis un autre poste
+  ansible.builtin.debug:
+    msg: >-
+      Test réseau à faire depuis un poste AUTORISÉ puis un poste NON autorisé :
+      curl -m 5 -sI http://IP_DU_NAS:{{ nextcloud_port }}/status.php
