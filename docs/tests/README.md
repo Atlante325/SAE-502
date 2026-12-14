@@ -26,12 +26,3 @@ Un fichier par test réalisé sur la VM de laboratoire (Ubuntu Server 26.04, Vir
 | `SSH_CLIENT: unbound variable` dans `deploy.sh` | 06 | `${SSH_CLIENT:-}` |
 | `deploy.sh` s'arrêtait en silence sans route réseau | 06 | `\|\| true` sur la détection de l'IP |
 | La restauration bloquait sur `read-only file system` (verrou Restic) | 10 | `--no-lock` dans `nas-restore.sh.j2` |
-
-## Preuves encore à joindre avant le rendu
-
-- Sorties complètes des tests 02 et 03.
-- `PLAY RECAP` du second déploiement complet (test 08).
-- Sorties de `nas-restore.sh` et de `nas-verify-download.sh` (test 10).
-- Preuve directe du redémarrage : `findmnt /srv/nas/data`, `findmnt /srv/nas/backup` et `docker compose ps` après un `sudo reboot`. À ce jour, seule la sauvegarde de 08:42 le 14 décembre le prouve indirectement.
-- Test du filtrage dans le sens inverse (téléphone autorisé, PC bloqué), si on veut une preuve complète.
-- Première exécution de nuit à 2 h 00.
